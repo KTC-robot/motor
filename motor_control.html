@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MD20A Controller</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #0f1117;
+      color: #e0e0e0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      padding: 24px;
+    }
+
+    h1 { font-size: 1.4rem; font-weight: 600; letter-spacing: 0.05em; color: #fff; }
+
+    .card {
+      background: #1a1d27;
+      border: 1px solid #2a2d3a;
+      border-radius: 16px;
+      padding: 24px;
+      width: 100%;
+      max-width: 420px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #666;
+    }
+
+    .connection-row { display: flex; align-items: center; gap: 12px; }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: #444; flex-shrink: 0; transition: background 0.3s;
+    }
+    .dot.connected { background: #4caf50; box-shadow: 0 0 6px #4caf50; }
+    #statusText { flex: 1; font-size: 0.85rem; color: #888; }
+
+    button {
+      border: none; border-radius: 10px;
+      padding: 12px 18px; font-size: 0.95rem; font-weight: 600;
+      cursor: pointer; transition: opacity 0.15s, transform 0.1s;
+    }
+    button:active:not(:disabled) { transform: scale(0.96); }
+    button:disabled { opacity: 0.35; cursor: not-allowed; }
+
+    .btn-connect    { background: #2979ff; color: #fff; flex-shrink: 0; }
+    .btn-disconnect { background: #37474f; color: #cfd8dc; flex-shrink: 0; }
+    .btn-high       { background: #1e88e5; color: #fff; flex: 1; }
+    .btn-low        { background: #546e7a; color: #cfd8dc; flex: 1; }
+    .btn-high.active { box-shadow: 0 0 10px rgba(30,136,229,0.6); }
+    .btn-low.active  { box-shadow: 0 0 10px rgba(84,110,122,0.6); }
+    .btn-stop       { background: #f57c00; color: #fff; width: 100%; }
+
+    .pwm-display { display: flex; justify-content: space-between; align-items: baseline; }
+    .pwm-display .section-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: #666; }
+    #pwmValue { font-size: 2rem; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
+    .pwm-unit { font-size: 1rem; color: #888; margin-left: 2px; }
+
+    input[type="range"] {
+      -webkit-appearance: none; appearance: none;
+      width: 100%; height: 8px; border-radius: 4px;
+      background: #2a2d3a; outline: none; cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 22px; height: 22px; border-radius: 50%;
+      background: #2979ff; box-shadow: 0 0 6px rgba(41,121,255,0.6);
+      cursor: pointer;
+    }
+    input[type="range"]:disabled::-webkit-slider-thumb { background: #555; box-shadow: none; }
+    input[type="range"]:disabled { cursor: not-allowed; }
+
+    .gpio-row { display: flex; gap: 10px; }
+    .state-indicator { text-align: center; font-size: 0.85rem; color: #888; }
+    .state-indicator span { font-weight: 700; color: #2979ff; }
+
+    .note {
+      background: rgba(255,152,0,0.08);
+      border: 1px solid rgba(255,152,0,0.25);
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 0.8rem;
+      color: #ffb74d;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+  <h1>MD20A Controller</h1>
+
+  <div class="card">
+    <!-- Connection -->
+    <div class="label">接続</div>
+    <div class="connection-row">
+      <div class="dot" id="dot"></div>
+      <span id="statusText">未接続</span>
+      <button class="btn-connect"    id="btnConnect"    onclick="connect()">接続</button>
+      <button class="btn-disconnect" id="btnDisconnect" onclick="disconnect()" disabled>切断</button>
+    </div>
+
+    <!-- GPIO25 PWM -->
+    <div>
+      <div class="pwm-display">
+        <span class="section-label">GPIO25 — PWM</span>
+        <span><span id="pwmValue">0</span><span class="pwm-unit">%</span></span>
+      </div>
+      <input type="range" id="pwmSlider" min="0" max="100" value="0"
+             oninput="onPwmInput(this.value)" disabled>
+      <div style="font-size:0.75rem;color:#555;margin-top:4px">0% = ブレーキ（SM モード仕様）</div>
+      <button class="btn-stop" id="btnStop" onclick="sendStop()" disabled
+              style="margin-top:10px">ソフトストップ</button>
+    </div>
+
+    <!-- GPIO32 HIGH/LOW -->
+    <div>
+      <div class="label" style="margin-bottom:8px">GPIO32 — HIGH / LOW</div>
+      <div class="gpio-row">
+        <button class="btn-high" id="btnHigh" onclick="setGpio32('H')" disabled>HIGH</button>
+        <button class="btn-low active" id="btnLow" onclick="setGpio32('L')" disabled>LOW</button>
+      </div>
+      <div class="state-indicator" style="margin-top:8px">現在: <span id="gpio32Label">LOW</span></div>
+    </div>
+  </div>
+
+  <div class="card note">
+    <strong>SM モード動作について</strong><br>
+    PWM=0% は能動ブレーキです（MD20A 仕様）。<br>
+    滑走（フリーホイール）は BTN8982 の INH ピンへのアクセスが必要なため、
+    このボード構成では実現できません。
+  </div>
+
+  <script>
+    let port   = null;
+    let writer = null;
+
+    async function connect() {
+      if (!('serial' in navigator)) {
+        alert('Web Serial API は Chrome / Edge 89 以降が必要です。');
+        return;
+      }
+      try {
+        port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 115200 });
+        const enc = new TextEncoderStream();
+        enc.readable.pipeTo(port.writable);
+        writer = enc.writable.getWriter();
+        setConnected(true);
+      } catch (e) {
+        console.error(e);
+        setConnected(false);
+        alert('接続エラー: ' + e.message);
+      }
+    }
+
+    async function disconnect() {
+      try {
+        if (writer) { await writer.close(); writer = null; }
+        if (port)   { await port.close();   port   = null; }
+      } catch (_) {}
+      setConnected(false);
+    }
+
+    async function send(cmd) {
+      if (!writer) return;
+      try { await writer.write(cmd + '\n'); }
+      catch (e) { console.warn('send error:', e); }
+    }
+
+    function setConnected(connected) {
+      document.getElementById('dot').classList.toggle('connected', connected);
+      document.getElementById('statusText').textContent = connected
+        ? 'ESP32 接続中 (115200 baud)' : '未接続';
+      document.getElementById('btnConnect').disabled    =  connected;
+      document.getElementById('btnDisconnect').disabled = !connected;
+      ['pwmSlider', 'btnHigh', 'btnLow', 'btnStop'].forEach(id =>
+        document.getElementById(id).disabled = !connected
+      );
+    }
+
+    async function onPwmInput(val) {
+      stopRamp();
+      document.getElementById('pwmValue').textContent = val;
+      await send('P' + val);
+    }
+
+    let rampTimer = null;
+    function stopRamp() {
+      if (rampTimer) { clearInterval(rampTimer); rampTimer = null; }
+    }
+
+    async function sendStop() {
+      const slider = document.getElementById('pwmSlider');
+      let current = parseInt(slider.value, 10);
+      if (current === 0) return;
+      await send('STOP');
+      // UIをファームウェアのランプに合わせて追従 (5duty/20ms ≒ 約2%/20ms)
+      stopRamp();
+      rampTimer = setInterval(() => {
+        current = Math.max(0, current - 2);
+        slider.value = current;
+        document.getElementById('pwmValue').textContent = current;
+        if (current === 0) stopRamp();
+      }, 20);
+    }
+
+    async function setGpio32(state) {
+      await send(state);
+      const label = document.getElementById('gpio32Label');
+      label.textContent = state === 'H' ? 'HIGH' : 'LOW';
+      label.style.color = state === 'H' ? '#1e88e5' : '#888';
+      document.getElementById('btnHigh').classList.toggle('active', state === 'H');
+      document.getElementById('btnLow').classList.toggle('active',  state === 'L');
+    }
+  </script>
+</body>
+</html>

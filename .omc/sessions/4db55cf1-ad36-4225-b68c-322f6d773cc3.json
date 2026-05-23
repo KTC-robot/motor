@@ -1,0 +1,10 @@
+{
+  "session_id": "4db55cf1-ad36-4225-b68c-322f6d773cc3",
+  "ended_at": "2026-05-23T06:13:11.973Z",
+  "reason": "resume",
+  "agents_spawned": 0,
+  "agents_completed": 0,
+  "modes_used": [
+    "deep-interview"
+  ]
+}

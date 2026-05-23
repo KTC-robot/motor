@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(d.get\\('omc',{}\\).get\\('deepInterview',{}\\).get\\('ambiguityThreshold','not set'\\)\\)\")",
+      "mcp__plugin_oh-my-claudecode_t__state_write",
+      "Bash(python3 -c \"import sys,json; d=json.load\\(sys.stdin\\); [print\\(f\\) for f in d.get\\('includes',{}\\).get\\('build',[]\\) if 'arduino' in f.lower\\(\\) or 'esp32' in f.lower\\(\\)]\")",
+      "Bash(pio pkg *)",
+      "WebFetch(domain:www.switch-science.com)"
+    ]
+  }
+}
