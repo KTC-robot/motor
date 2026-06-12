@@ -1,63 +1,78 @@
 #include <Arduino.h>
 
 // ============================================================
-// ESP32 — Cytron MD20A (Sign-Magnitude モード)
-// GPIO25 : PWM出力  (LEDC ch0, 5 kHz, 8-bit)
-// GPIO32 : デジタル出力 (HIGH / LOW)
+// ESP32 — Cytron MD20A x 4基制御 (Sign-Magnitude モード)
+// ※ Arduinoコア v3.0以降の新しい ledc 構文に対応済み
 //
 // Serial protocol (115200 baud, '\n' terminated):
-//   P<0-100>  — GPIO25 PWM デューティ設定
-//   H         — GPIO32 HIGH
-//   L         — GPIO32 LOW
-//   STOP      — ソフトストップ（PWM をスムーズに 0 へ）
+//   M<0-3>:P<0-100>  — 指定モーターの PWM デューティ設定 (例: M0:P50)
+//   M<0-3>:H         — 指定モーターの DIR HIGH (例: M1:H)
+//   M<0-3>:L         — 指定モーターの DIR LOW  (例: M1:L)
+//   M<0-3>:STOP      — 指定モーターをソフトストップ (例: M2:STOP)
 // ============================================================
 
-static const int PWM_PIN  = 25;
-static const int DIR_PIN  = 32;
+static const int NUM_MOTORS = 4;
 
-static const int LEDC_CH   = 0;
+// 起動トラブルや通信干渉を起こさない安全な汎用GPIOピンに変更しました
+static const int PWM_PINS[NUM_MOTORS] = {25, 26, 27, 14}; 
+static const int DIR_PINS[NUM_MOTORS] = {32, 33, 12, 23}; 
+
 static const int LEDC_FREQ = 5000;  // Hz
 static const int LEDC_BITS = 8;     // 0-255
 
-static const int SOFT_STEP_DUTY = 1;   // 1ステップあたりの duty 減少量
-static const int SOFT_STEP_MS   = 50;  // ステップ間隔 (ms) → 約1秒で停止
+static const int SOFT_STEP_DUTY = 1;   
+static const int SOFT_STEP_MS   = 50;  
 
-static int  currentDuty   = 0;
-static bool softStopping  = false;
-static unsigned long lastStepMs = 0;
+// 各モーターの状態を配列で管理
+static int           currentDuties[NUM_MOTORS] = {0, 0, 0, 0};
+static bool          softStopping[NUM_MOTORS]  = {false, false, false, false};
+static unsigned long lastStepMs[NUM_MOTORS]    = {0, 0, 0, 0};
 
 static String serialBuf;
 
 // ----------------------------------------------------------
 
-static void applyDuty(int duty) {
-  currentDuty = constrain(duty, 0, 255);
-  ledcWrite(LEDC_CH, currentDuty);
+static void applyDuty(int motorIdx, int duty) {
+  currentDuties[motorIdx] = constrain(duty, 0, 255);
+  // 新仕様: チャンネルではなくPWMの「ピン番号」を直接指定して出力します
+  ledcWrite(PWM_PINS[motorIdx], currentDuties[motorIdx]);
 }
 
 static void processCmd(const String& cmd) {
   if (cmd.length() == 0) return;
 
-  if (cmd[0] == 'P') {
-    int pct  = constrain(cmd.substring(1).toInt(), 0, 100);
+  // コマンド解析 (例: "M0:P50" -> モーター番号と命令に分解)
+  if (cmd[0] != 'M') return;
+  
+  int colonIdx = cmd.indexOf(':');
+  if (colonIdx == -1) return;
+
+  int motorIdx = cmd.substring(1, colonIdx).toInt();
+  if (motorIdx < 0 || motorIdx >= NUM_MOTORS) return; // モーター番号異常は無視
+
+  String action = cmd.substring(colonIdx + 1);
+
+  // 各モーターに対する処理
+  if (action[0] == 'P') {
+    int pct  = constrain(action.substring(1).toInt(), 0, 100);
     int duty = map(pct, 0, 100, 0, 255);
-    softStopping = false;
-    applyDuty(duty);
-    Serial.printf("PWM GPIO25: %d%% (duty=%d)\n", pct, duty);
+    softStopping[motorIdx] = false;
+    applyDuty(motorIdx, duty);
+    Serial.printf("Motor %d PWM: %d%% (duty=%d)\n", motorIdx, pct, duty);
 
-  } else if (cmd == "H") {
-    digitalWrite(DIR_PIN, HIGH);
-    Serial.println("GPIO32: HIGH");
+  } else if (action == "H") {
+    digitalWrite(DIR_PINS[motorIdx], HIGH);
+    Serial.printf("Motor %d DIR: HIGH\n", motorIdx);
 
-  } else if (cmd == "L") {
-    digitalWrite(DIR_PIN, LOW);
-    Serial.println("GPIO32: LOW");
+  } else if (action == "L") {
+    digitalWrite(DIR_PINS[motorIdx], LOW);
+    Serial.printf("Motor %d DIR: LOW\n", motorIdx);
 
-  } else if (cmd == "STOP") {
-    if (currentDuty > 0) {
-      softStopping = true;
-      lastStepMs   = millis();
-      Serial.println("STOP: soft stopping...");
+  } else if (action == "STOP") {
+    if (currentDuties[motorIdx] > 0) {
+      softStopping[motorIdx] = true;
+      lastStepMs[motorIdx]   = millis();
+      Serial.printf("Motor %d: soft stopping...\n", motorIdx);
     }
   }
 }
@@ -67,27 +82,32 @@ static void processCmd(const String& cmd) {
 void setup() {
   Serial.begin(115200);
 
-  pinMode(DIR_PIN, OUTPUT);
-  digitalWrite(DIR_PIN, LOW);
+  for (int i = 0; i < NUM_MOTORS; i++) {
+    pinMode(DIR_PINS[i], OUTPUT);
+    digitalWrite(DIR_PINS[i], LOW);
 
-  ledcSetup(LEDC_CH, LEDC_FREQ, LEDC_BITS);
-  ledcAttachPin(PWM_PIN, LEDC_CH);
-  applyDuty(0);
+    // 新仕様: ledcSetup/AttachPin は廃止され、ledcAttach のみになりました
+    ledcAttach(PWM_PINS[i], LEDC_FREQ, LEDC_BITS);
+    applyDuty(i, 0);
+  }
 }
 
 void loop() {
-  // ソフトストップ ランプ処理
-  if (softStopping) {
-    unsigned long now = millis();
-    if (now - lastStepMs >= (unsigned long)SOFT_STEP_MS) {
-      lastStepMs = now;
-      int next = currentDuty - SOFT_STEP_DUTY;
-      if (next <= 0) {
-        applyDuty(0);
-        softStopping = false;
-        Serial.println("STOP: done");
-      } else {
-        applyDuty(next);
+  unsigned long now = millis();
+
+  // 4つのモーターそれぞれのソフトストップ処理をループで回す
+  for (int i = 0; i < NUM_MOTORS; i++) {
+    if (softStopping[i]) {
+      if (now - lastStepMs[i] >= (unsigned long)SOFT_STEP_MS) {
+        lastStepMs[i] = now;
+        int next = currentDuties[i] - SOFT_STEP_DUTY;
+        if (next <= 0) {
+          applyDuty(i, 0);
+          softStopping[i] = false;
+          Serial.printf("Motor %d STOP: done\n", i);
+        } else {
+          applyDuty(i, next);
+        }
       }
     }
   }
