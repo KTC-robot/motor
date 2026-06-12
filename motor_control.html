@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MD20A Controller</title>
+  <title>MD20A 4-Motor Controller</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -65,6 +65,11 @@
     .btn-low.active  { box-shadow: 0 0 10px rgba(84,110,122,0.6); }
     .btn-stop       { background: #f57c00; color: #fff; width: 100%; }
 
+    /* モーター選択タブのスタイル */
+    .motor-selector { display: flex; gap: 8px; }
+    .btn-motor { background: #2a2d3a; color: #888; flex: 1; padding: 10px; font-size: 0.85rem;}
+    .btn-motor.active { background: #2979ff; color: #fff; box-shadow: 0 0 8px rgba(41,121,255,0.4); }
+
     .pwm-display { display: flex; justify-content: space-between; align-items: baseline; }
     .pwm-display .section-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: #666; }
     #pwmValue { font-size: 2rem; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
@@ -100,10 +105,9 @@
   </style>
 </head>
 <body>
-  <h1>MD20A Controller</h1>
+  <h1>MD20A 4-Motor Controller</h1>
 
   <div class="card">
-    <!-- Connection -->
     <div class="label">接続</div>
     <div class="connection-row">
       <div class="dot" id="dot"></div>
@@ -112,10 +116,19 @@
       <button class="btn-disconnect" id="btnDisconnect" onclick="disconnect()" disabled>切断</button>
     </div>
 
-    <!-- GPIO25 PWM -->
+    <hr style="border: 0; border-top: 1px solid #2a2d3a;">
+
+    <div class="label">操作対象のモーターを選択</div>
+    <div class="motor-selector">
+      <button class="btn-motor active" id="btnM0" onclick="selectMotor(0)" disabled>M0</button>
+      <button class="btn-motor"        id="btnM1" onclick="selectMotor(1)" disabled>M1</button>
+      <button class="btn-motor"        id="btnM2" onclick="selectMotor(2)" disabled>M2</button>
+      <button class="btn-motor"        id="btnM3" onclick="selectMotor(3)" disabled>M3</button>
+    </div>
+
     <div>
       <div class="pwm-display">
-        <span class="section-label">GPIO25 — PWM</span>
+        <span class="section-label" id="pwmLabel">M0 — PWM出力</span>
         <span><span id="pwmValue">0</span><span class="pwm-unit">%</span></span>
       </div>
       <input type="range" id="pwmSlider" min="0" max="100" value="0"
@@ -125,27 +138,34 @@
               style="margin-top:10px">ソフトストップ</button>
     </div>
 
-    <!-- GPIO32 HIGH/LOW -->
     <div>
-      <div class="label" style="margin-bottom:8px">GPIO32 — HIGH / LOW</div>
+      <div class="label" style="margin-bottom:8px" id="dirLabel">M0 — 方向 (DIRピン)</div>
       <div class="gpio-row">
-        <button class="btn-high" id="btnHigh" onclick="setGpio32('H')" disabled>HIGH</button>
-        <button class="btn-low active" id="btnLow" onclick="setGpio32('L')" disabled>LOW</button>
+        <button class="btn-high" id="btnHigh" onclick="setDir('H')" disabled>HIGH</button>
+        <button class="btn-low active" id="btnLow" onclick="setDir('L')" disabled>LOW</button>
       </div>
-      <div class="state-indicator" style="margin-top:8px">現在: <span id="gpio32Label">LOW</span></div>
+      <div class="state-indicator" style="margin-top:8px">現在: <span id="dirStateLabel">LOW</span></div>
     </div>
   </div>
 
   <div class="card note">
-    <strong>SM モード動作について</strong><br>
-    PWM=0% は能動ブレーキです（MD20A 仕様）。<br>
-    滑走（フリーホイール）は BTN8982 の INH ピンへのアクセスが必要なため、
-    このボード構成では実現できません。
+    <strong>4基同時独立制御モード</strong><br>
+    上部のM0〜M3ボタンで切り替えて個別に指示を送れます。<br>
+    ESP32側へは <code>M0:P50</code> や <code>M2:H</code> 形式のコマンドが送信されます。
   </div>
 
   <script>
     let port   = null;
     let writer = null;
+    
+    // 4つのモーターそれぞれの状態をWebUI側でも記憶しておく
+    let currentActiveMotor = 0;
+    let motorStates = [
+      { pwm: 0, dir: 'L' }, // M0
+      { pwm: 0, dir: 'L' }, // M1
+      { pwm: 0, dir: 'L' }, // M2
+      { pwm: 0, dir: 'L' }  // M3
+    ];
 
     async function connect() {
       if (!('serial' in navigator)) {
@@ -186,15 +206,48 @@
         ? 'ESP32 接続中 (115200 baud)' : '未接続';
       document.getElementById('btnConnect').disabled    =  connected;
       document.getElementById('btnDisconnect').disabled = !connected;
+      
+      // モーター選択ボタンと各種操作UIの有効/無効化
+      for(let i=0; i<4; i++) {
+        document.getElementById(`btnM${i}`).disabled = !connected;
+      }
       ['pwmSlider', 'btnHigh', 'btnLow', 'btnStop'].forEach(id =>
         document.getElementById(id).disabled = !connected
       );
+      
+      if(connected) {
+        selectMotor(0); // 接続時に初期UIをM0に合わせる
+      }
+    }
+
+    // 操作するモーター（M0〜M3）を画面上で切り替える処理
+    function selectMotor(idx) {
+      stopRamp();
+      currentActiveMotor = idx;
+      
+      // タブのボタン外観を更新
+      for(let i=0; i<4; i++) {
+        document.getElementById(`btnM${i}`).classList.toggle('active', i === idx);
+      }
+      
+      // ラベルテキスト更新
+      document.getElementById('pwmLabel').textContent = `M${idx} — PWM出力`;
+      document.getElementById('dirLabel').textContent = `M${idx} — 方向 (DIRピン)`;
+      
+      // 記憶していたそのモーターの状態をUIスライダーやボタンに反映
+      const state = motorStates[idx];
+      document.getElementById('pwmSlider').value = state.pwm;
+      document.getElementById('pwmValue').textContent = state.pwm;
+      updateDirUI(state.dir);
     }
 
     async function onPwmInput(val) {
       stopRamp();
+      motorStates[currentActiveMotor].pwm = parseInt(val, 10);
       document.getElementById('pwmValue').textContent = val;
-      await send('P' + val);
+      
+      // 新フォーマット「M0:P50」の形で送信
+      await send(`M${currentActiveMotor}:P${val}`);
     }
 
     let rampTimer = null;
@@ -206,20 +259,29 @@
       const slider = document.getElementById('pwmSlider');
       let current = parseInt(slider.value, 10);
       if (current === 0) return;
-      await send('STOP');
-      // UIをファームウェアのランプに合わせて追従 (5duty/20ms ≒ 約2%/20ms)
+      
+      // 新フォーマット「M0:STOP」の形で送信
+      await send(`M${currentActiveMotor}:STOP`);
+      
       stopRamp();
       rampTimer = setInterval(() => {
         current = Math.max(0, current - 2);
         slider.value = current;
+        motorStates[currentActiveMotor].pwm = current;
         document.getElementById('pwmValue').textContent = current;
         if (current === 0) stopRamp();
       }, 20);
     }
 
-    async function setGpio32(state) {
-      await send(state);
-      const label = document.getElementById('gpio32Label');
+    async function setDir(state) {
+      motorStates[currentActiveMotor].dir = state;
+      // 新フォーマット「M0:H」または「M0:L」の形で送信
+      await send(`M${currentActiveMotor}:${state}`);
+      updateDirUI(state);
+    }
+
+    function updateDirUI(state) {
+      const label = document.getElementById('dirStateLabel');
       label.textContent = state === 'H' ? 'HIGH' : 'LOW';
       label.style.color = state === 'H' ? '#1e88e5' : '#888';
       document.getElementById('btnHigh').classList.toggle('active', state === 'H');
