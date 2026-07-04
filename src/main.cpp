@@ -82,16 +82,24 @@ static void processCmd(const String& cmd) {
 
 void setup() {
   Serial.begin(115200);
-  Serial.printf("Hello");
+  delay(1500);
+
+  Serial.println();
+  Serial.println("=== ESP32 BOOT ===");
+  Serial.flush();
 
   for (int i = 0; i < NUM_MOTORS; i++) {
     pinMode(DIR_PINS[i], OUTPUT);
     digitalWrite(DIR_PINS[i], LOW);
 
-    // 新仕様: ledcSetup/AttachPin は廃止され、ledcAttach のみになりました
-    ledcAttach(PWM_PINS[i], LEDC_FREQ, LEDC_BITS);
+    bool ok = ledcAttach(PWM_PINS[i], LEDC_FREQ, LEDC_BITS);
+    Serial.printf("ledcAttach motor=%d pin=%d result=%s\n",
+                  i, PWM_PINS[i], ok ? "OK" : "FAIL");
+
     applyDuty(i, 0);
   }
+
+  Serial.println("setup done");
 }
 
 void loop() {
@@ -116,7 +124,7 @@ void loop() {
 
   // シリアル受信
   while (Serial.available()) {
-    Serial.printf("Input");
+    // Serial.printf("Input");
     char c = (char)Serial.read();
     if (c == '\n') {
       serialBuf.trim();
