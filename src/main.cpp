@@ -14,8 +14,9 @@
 static const int NUM_MOTORS = 4;
 
 // 起動トラブルや通信干渉を起こさない安全な汎用GPIOピンに変更しました
-static const int PWM_PINS[NUM_MOTORS] = {25, 26, 27, 14}; 
-static const int DIR_PINS[NUM_MOTORS] = {32, 33, 12, 23}; 
+// (GPIO34/35は入力専用のためPWM出力に使用不可、GPIO0/2/5/12/15はストラッピングピンのため回避)
+static const int PWM_PINS[NUM_MOTORS] = {26, 27, 33, 25};
+static const int DIR_PINS[NUM_MOTORS] = {19, 18, 4, 17};
 
 static const int LEDC_FREQ = 5000;  // Hz
 static const int LEDC_BITS = 8;     // 0-255
@@ -81,6 +82,7 @@ static void processCmd(const String& cmd) {
 
 void setup() {
   Serial.begin(115200);
+  Serial.printf("Hello");
 
   for (int i = 0; i < NUM_MOTORS; i++) {
     pinMode(DIR_PINS[i], OUTPUT);
@@ -114,6 +116,7 @@ void loop() {
 
   // シリアル受信
   while (Serial.available()) {
+    Serial.printf("Input");
     char c = (char)Serial.read();
     if (c == '\n') {
       serialBuf.trim();
